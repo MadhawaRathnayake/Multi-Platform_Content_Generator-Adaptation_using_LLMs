@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+huggingface_hub
+spacy
+streamlit
+python-dotenv
+pydantic
+requests
+openai
