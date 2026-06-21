@@ -1,95 +1,121 @@
-# Multi-Platform Content Generator and Adaptation using LLMs
+# Multi-Platform Content Generator and Adaptation
 
-## 1. Executive Summary
-This project is an AI-powered system that generates and adapts social media content for multiple platforms using Large Language Models (LLMs). Users provide high-level instructions such as topic, tone, and target audience. The system then generates a base social media post and transforms it into platform-specific versions optimized for **LinkedIn**, **X (Twitter)**, and **Reddit**.
+Generate a social-media post from a topic/tone/audience, then automatically adapt it for
+**LinkedIn**, **X (Twitter)**, and **Reddit**. The base post is written by a large language
+model; the platform adaptation is done by a **small FLAN-T5 model we trained ourselves**
+via knowledge distillation, with an automatic fallback to the LLM.
 
-## 2. Key Features
-*   **Intelligent Generation:** Creates base content from structured user inputs (topic, tone, audience).
-*   **Platform-Specific Adaptation:**
-    *   **LinkedIn:** Professional tone and authoritative style.
-    *   **X (Twitter):** Concise, engaging, and hashtag-optimized.
-    *   **Reddit:** Conversational and community-oriented.
-*   **Advanced AI Techniques:**
-    *   Transformer-based LLMs (HuggingFace/OpenAI).
-    *   NLP processing (Cleaning, Keyword extraction using SpaCy).
-    *   Customized Prompt Engineering for each platform.
+> Full write-up: see **`PROJECT_REPORT.md`** (architecture, training, evaluation, and the
+> advanced-AI techniques used) and **`CONVERSION_MODEL_PLAN.md`** (design rationale).
 
-## 3. System Architecture
-The system follows a two-stage pipeline:
-1.  **Content Generation Stage:** User Input → LLM (Generate Base Post).
-2.  **Content Adaptation Stage:** Base Post → NLP Processing → LLM (Platform-Specific Conversion) → Final Output.
+## 1. Architecture at a glance
 
-**Tech Stack:**
-*   **Backend:** Python with FastAPI.
-*   **Frontend:** Streamlit.
-*   **AI/NLP:** HuggingFace Transformers, SpaCy, OpenAI API.
+```
+User input ─▶ LLM (base post) ─▶ spaCy (keywords) ─▶ fine-tuned FLAN-T5 (LinkedIn/X/Reddit)
+              hf_api | lmstudio                        └─ falls back to the LLM if absent
+```
 
----
+* **Frontend:** Streamlit (`frontend/app.py`)
+* **Backend:** FastAPI (`backend/main.py`, endpoint `/generate`)
+* **Generation:** `backend/ai_module.py` — HuggingFace API **or** local LM Studio
+* **NLP:** `backend/nlp_module.py` — spaCy keyword extraction
+* **Adaptation model:** `backend/model_adapter.py` — fine-tuned FLAN-T5 (`model.generate`)
+* **Training:** `training/train_adapter.ipynb` — distillation → fine-tune → evaluate → export
 
-## 4. Setup & Installation
+## 2. Setup
 
-### Prerequisites
-*   Python 3.10+
-*   HuggingFace API Token or OpenAI API Key.
-
-### 1. Clone & Environment Setup
 ```powershell
-# Create and activate virtual environment
 python -m venv venv
-.\venv\Scripts\activate
-
-# Install dependencies
+.\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# Download SpaCy model
 python -m spacy download en_core_web_sm
 ```
 
-### 2. Configuration
-Create a `.env` file in the root directory and add your credentials:
+> **GPU note:** the default `pip install torch` is CPU-only on Windows. For an NVIDIA GPU,
+> install a CUDA build, e.g. `pip install torch --index-url https://download.pytorch.org/whl/cu124`.
+
+### Configuration
+
+Copy `.env.example` to `.env` and pick a generation backend:
+
 ```env
-HUGGINGFACE_API_TOKEN=your_token_here
-# OR
-OPENAI_API_KEY=your_key_here
+# Offline, no API credits (recommended): run a chat model in LM Studio, Start Server
+GEN_BACKEND=lmstudio
+LMSTUDIO_BASE_URL=http://localhost:1234/v1
+LMSTUDIO_MODEL=local-model
+
+# OR the HuggingFace Inference API (needs credits)
+# GEN_BACKEND=hf_api
+# HUGGINGFACE_API_TOKEN=your_token_here
+
+USE_LOCAL_ADAPTER=auto   # auto | 1 (force local) | 0 (always LLM)
 ```
 
----
+## 3. The adaptation model
 
-## 5. Running the Application
+The fine-tuned model lives in `backend/models/adapter/` (`config.json`,
+`model.safetensors`, tokenizer files). Model weights are **git-ignored** (large), so:
 
-The easiest way to run the application on Windows is using the provided PowerShell script which starts both the backend and frontend simultaneously.
+* If you received the project folder directly, the model is already in place — nothing to do.
+* If you cloned from git, **train it** with `training/train_adapter.ipynb` and unzip the
+  resulting `adapter_model.zip` into `backend/models/adapter/` (see the README there).
 
-### Option A: Unified Startup (Recommended)
+When `backend/models/adapter/config.json` is present, the app uses your model
+automatically; otherwise it transparently falls back to the LLM.
+
+## 4. Run
+
 ```powershell
 .\run_app.ps1
 ```
 
-### Option B: Manual Startup
-If you prefer to run services separately:
+This activates the venv, starts the FastAPI backend on `:8000` and the Streamlit UI on
+`:8501`. Open **http://localhost:8501**. (If using `GEN_BACKEND=lmstudio`, keep LM Studio's
+server running — it produces the base post.)
 
-**1. Start Backend (FastAPI):**
+Manual start (two terminals) if you prefer:
+
 ```powershell
-$env:PYTHONPATH = "."
+# Backend
+& ".\venv\Scripts\Activate.ps1"; $env:PYTHONPATH="."
 uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-*Access API Docs: http://localhost:8000/docs*
-
-**2. Start Frontend (Streamlit):**
-```powershell
+# Frontend
+& ".\venv\Scripts\Activate.ps1"
 streamlit run frontend/app.py --server.port 8501
 ```
-*Access UI: http://localhost:8501*
 
----
+## 5. Tests
 
-## 6. Project Structure
-*   `backend/`: FastAPI application, AI modules (`ai_module.py`), and NLP logic (`nlp_module.py`).
-*   `frontend/`: Streamlit interface (`app.py`).
-*   `tests/`: Core testing suite.
-*   `run_app.ps1`: Automated startup script.
-*   `ProjectProposal.md`: Detailed project specification and methodology.
+```powershell
+$env:PYTHONPATH="."
+python -m unittest discover -s tests -v
+```
 
-## 7. Evaluation & Metrics
-The project evaluates content quality using:
-*   **Quantitative:** BLEU/ROUGE scores and response time.
-*   **Qualitative:** Human evaluation for readability, relevance, and platform suitability.
+The tests are network-free (the LLM and the local adapter are mocked), covering keyword
+extraction, the generation/adaptation control flow with LLM fallback, and the adapter's
+input format and safety guards.
+
+## 6. Project structure
+
+```
+backend/
+  ai_module.py       # base-post generation (HF API / LM Studio) + adaptation routing
+  nlp_module.py      # spaCy keyword extraction
+  model_adapter.py   # fine-tuned FLAN-T5 loader + generation + output cleanup
+  main.py            # FastAPI app (/generate)
+  models/adapter/    # trained model goes here (weights git-ignored)
+frontend/app.py      # Streamlit UI
+training/
+  train_adapter.ipynb      # distillation + fine-tuning + evaluation + export
+  distilled_sample.jsonl   # small committed sample of the training data
+tests/                     # unit tests
+PROJECT_REPORT.md          # full report
+CONVERSION_MODEL_PLAN.md   # design + dataset plan
+.env.example               # configuration template
+```
+
+## 7. Evaluation summary
+
+Quantitative ROUGE/BLEU vs held-out teacher outputs, X length compliance, content
+preservation (embedding similarity), and human ratings. See `PROJECT_REPORT.md` for the
+methodology and results, including the honest limitations of a small distilled model.
