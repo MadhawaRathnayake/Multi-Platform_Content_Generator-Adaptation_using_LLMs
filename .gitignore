@@ -149,3 +149,18 @@ cython_debug/
 
 # VS Code
 .vscode/
+
+# Trained adaptation model weights (paste these locally; keep the folder + README in git)
+backend/models/adapter/*
+!backend/models/adapter/README.md
+!backend/models/adapter/.gitkeep
+
+# Distilled training data / artifacts produced by the notebook
+training/distilled.jsonl
+training/checkpoints/
+training/adapter_model/
+training/adapter_model.zip
+*.ipynb_checkpoints
+
+# Local agent / editor settings
+.claude/
