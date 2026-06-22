@@ -4,15 +4,15 @@
 
 This project is an AI-powered system that generates social media content and adapts it for
 multiple platforms. A user supplies high-level instructions (topic, tone, audience); the
-system first **generates a base post** with a large language model (LLM), then **adapts**
-that post into platform-specific versions for **LinkedIn**, **X (Twitter)**, and
-**Reddit**.
+system first **generates a base post** with a large language model (LLM) through the
+**HuggingFace Inference API**, then **adapts** that post into platform-specific versions for
+**LinkedIn**, **X (Twitter)**, and **Reddit**.
 
-The distinctive part of the project is the **adaptation stage**. Instead of calling a
-large hosted model for the rewriting, the system uses a **small encoder-decoder model
-(FLAN-T5) that we trained ourselves** through **knowledge distillation**: a large
-"teacher" LLM produced a parallel corpus of (base post -> platform post) examples, and a
-compact "student" model was fine-tuned to reproduce that behaviour offline. This turns a
+The distinctive part of the project is the **adaptation stage**. Instead of calling a large
+hosted model for the rewriting, the system uses a **small encoder-decoder model (FLAN-T5)
+that we trained ourselves** through **knowledge distillation**: a large "teacher" LLM
+produced a parallel corpus of (base post -> platform post) examples, and a compact
+"student" model was fine-tuned to reproduce that behaviour offline. This turns a
 prompt-engineering task into a genuine applied-machine-learning project covering
 transformers, transfer learning, distillation, multi-task learning, and model evaluation.
 
@@ -22,8 +22,8 @@ Writing content for several platforms is repetitive and error-prone: LinkedIn ex
 professional tone, X demands concision under 280 characters, and Reddit rewards a
 conversational, discussion-first style. Manually rewriting one message three ways is slow
 and inconsistent. The project automates both content creation and platform adaptation,
-and—by training a dedicated adaptation model—removes the per-request dependency on a paid
-LLM API for the rewriting step.
+and—by training a dedicated adaptation model—removes the per-request dependency on the LLM
+API for the rewriting step.
 
 ## 3. Objectives
 
@@ -37,7 +37,7 @@ LLM API for the rewriting step.
 
 In scope: structured input (topic/tone/audience); base-post generation; keyword
 extraction; adaptation for LinkedIn / X / Reddit; a trained adaptation model with an
-automatic LLM fallback; evaluation. Optional/extension: more platforms, larger student
+automatic API fallback; evaluation. Optional/extension: more platforms, larger student
 models, parameter-efficient fine-tuning (LoRA), reinforcement from style classifiers.
 
 ## 5. Methodology
@@ -50,12 +50,10 @@ models, parameter-efficient fine-tuning (LoRA), reinforcement from style classif
 
 ### 5.2 Generation backend (base post)
 
-The base post is produced by a chat LLM through one of two interchangeable backends,
-selected by the `GEN_BACKEND` environment variable:
-
-* `hf_api` — HuggingFace Inference API (e.g. `Qwen/Qwen2.5-7B-Instruct`).
-* `lmstudio` — a local **LM Studio** OpenAI-compatible server running a model such as
-  **Gemma 4 E4B** on the developer's own GPU (fully offline, no API credits).
+The base post is produced by a chat LLM through the **HuggingFace Inference API**
+(`huggingface_hub.InferenceClient.chat_completion`, default model
+`Qwen/Qwen2.5-7B-Instruct`). The same API also serves as the fallback for the adaptation
+step when the fine-tuned model is unavailable.
 
 ### 5.3 Adaptation model (the trained component)
 
@@ -67,7 +65,7 @@ selected by the `GEN_BACKEND` environment variable:
 * **Multi-task formatting:** one model serves all three platforms via a task prefix,
   e.g. `adapt to linkedin | keywords: ... | post: ...`.
 * **Inference:** beam search with anti-repetition controls plus light post-processing,
-  and an automatic fallback to the LLM if the model is missing or fails.
+  and an automatic fallback to the HuggingFace API if the model is missing or fails.
 
 ### 5.4 Techniques used
 
@@ -83,8 +81,8 @@ quantitative + qualitative evaluation methodology.
 
 * **Frontend** — Streamlit UI collecting topic, tone, audience and showing results.
 * **Backend** — FastAPI service exposing `/generate`.
-* **AI module** (`backend/ai_module.py`) — base-post generation via the configured LLM
-  backend; routes adaptation to the local model with LLM fallback.
+* **AI module** (`backend/ai_module.py`) — base-post generation via the HuggingFace
+  Inference API; routes adaptation to the local model with API fallback.
 * **NLP module** (`backend/nlp_module.py`) — spaCy keyword extraction.
 * **Adaptation model** (`backend/model_adapter.py`) — loads and runs the fine-tuned
   FLAN-T5 with `model.generate()` and cleans the output.
@@ -93,14 +91,14 @@ quantitative + qualitative evaluation methodology.
 
 **Workflow**
 
-User input -> LLM (base post) -> spaCy (keywords) -> fine-tuned FLAN-T5 (3 adaptations,
-LLM fallback) -> JSON response -> UI.
+User input -> LLM via HF API (base post) -> spaCy (keywords) -> fine-tuned FLAN-T5 (3
+adaptations, API fallback) -> JSON response -> UI.
 
 ## 7. Implementation
 
 * **Language/Frameworks:** Python, FastAPI, Streamlit.
-* **ML/NLP:** HuggingFace Transformers, PyTorch (CUDA / bf16), spaCy; OpenAI client for
-  LM Studio; `huggingface_hub` for the API.
+* **ML/NLP:** HuggingFace Transformers, PyTorch (CUDA / bf16), spaCy; `huggingface_hub`
+  for the Inference API.
 * **Training:** HuggingFace `Seq2SeqTrainer`, ROUGE via `evaluate`.
 
 ### Data sources

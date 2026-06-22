@@ -4,12 +4,13 @@
 
 This project builds an AI system that writes a social-media post from a short brief and
 then rewrites it for three platforms with different conventions — **LinkedIn**,
-**X (Twitter)**, and **Reddit**. The base post is produced by a large language model (LLM);
-the platform adaptation is performed by a **compact sequence-to-sequence transformer
-(FLAN-T5) that we trained ourselves** using **knowledge distillation** from the LLM. The
-result is an end-to-end applied-AI pipeline that exercises transformer architectures,
-transfer learning, distillation, multi-task learning, controlled decoding, and a rigorous
-evaluation methodology, while remaining fully runnable on a single consumer GPU.
+**X (Twitter)**, and **Reddit**. The base post is produced by a large language model (LLM)
+through the **HuggingFace Inference API**; the platform adaptation is performed by a
+**compact sequence-to-sequence transformer (FLAN-T5) that we trained ourselves** using
+**knowledge distillation** from the LLM. The result is an end-to-end applied-AI pipeline
+that exercises transformer architectures, transfer learning, distillation, multi-task
+learning, controlled decoding, and a rigorous evaluation methodology, while remaining
+runnable on a single consumer GPU.
 
 ---
 
@@ -38,11 +39,10 @@ The application is a two-stage pipeline behind a web UI.
   (frontend)    └───────────────┬─────────────────────────────────────────────┘
                                 │  POST /generate
                 ┌───────────────▼─────────────────────────────────────────────┐
-  FastAPI       │  STAGE 1  generate_base_post()                               │
-  (backend)     │    └─ LLM backend (GEN_BACKEND): HuggingFace API | LM Studio │
-                │  NLP      extract_keywords()  → spaCy noun-chunks + entities  │
+  FastAPI       │  STAGE 1  generate_base_post()  → HuggingFace Inference API   │
+  (backend)     │  NLP      extract_keywords()    → spaCy noun-chunks+entities  │
                 │  STAGE 2  adapt_post() × {linkedin, x, reddit}               │
-                │    └─ fine-tuned FLAN-T5 (local)  ──fallback──▶ LLM backend   │
+                │    └─ fine-tuned FLAN-T5 (local)  ──fallback──▶ HF API        │
                 └───────────────┬─────────────────────────────────────────────┘
                                 │  JSON: {base_post, keywords, adaptations[]}
                 ┌───────────────▼─────────────────────────────────────────────┐
@@ -56,7 +56,7 @@ The application is a two-stage pipeline behind a web UI.
 |---|---|---|
 | Frontend | `frontend/app.py` | Streamlit form + tabbed results; calls the API |
 | API | `backend/main.py` | FastAPI `/generate`; orchestrates the pipeline |
-| Generation | `backend/ai_module.py` | Base post via HF API or LM Studio; routes adaptation |
+| Generation | `backend/ai_module.py` | Base post via the HuggingFace API; routes adaptation |
 | NLP | `backend/nlp_module.py` | spaCy keyword extraction |
 | Adaptation model | `backend/model_adapter.py` | Loads + runs the fine-tuned FLAN-T5; cleans output |
 | Training | `training/train_adapter.ipynb` | Distillation, fine-tuning, evaluation, export |
@@ -80,18 +80,11 @@ Audience: {audience}
 The post should be engaging and provide value to the reader. Return ONLY the post text.
 ```
 
-The LLM is reached through one of two interchangeable backends, chosen by the
-`GEN_BACKEND` environment variable so the same code runs online or fully offline:
-
-* **`hf_api`** — HuggingFace Inference API (e.g. `Qwen/Qwen2.5-7B-Instruct`) via
-  `huggingface_hub.InferenceClient.chat_completion`.
-* **`lmstudio`** — a local **LM Studio** server exposing an OpenAI-compatible endpoint at
-  `http://localhost:1234/v1`, serving a model such as **Gemma 4 E4B** on the developer's
-  own GPU. This path requires no API credits and keeps all data on-device.
-
-Both backends return the same OpenAI-style response shape, so a single `generate_text()`
-function handles either. This abstraction was added after the hosted API ran out of
-credits during development — switching to a local model was a one-line `.env` change.
+Generation uses the **HuggingFace Inference API** through
+`huggingface_hub.InferenceClient.chat_completion` (default model
+`Qwen/Qwen2.5-7B-Instruct`, configurable via `HF_MODEL_ID`). The single `generate_text()`
+function wraps the call and is reused both for the base post and as the fallback for the
+adaptation step.
 
 ---
 
@@ -123,10 +116,9 @@ No public dataset contains *the same post rewritten for LinkedIn vs X vs Reddit*
 this with **sequence-level knowledge distillation**: a large **teacher** LLM generates the
 data, and the small **student** model learns to imitate it.
 
-The notebook drives the teacher (Gemma 4 E4B via LM Studio, or a hosted model via the API)
-across a grid of topics, tones, and audiences. For each generated base post it produces the
-three platform rewrites using the same prompt templates the live app uses. Each row is
-stored as JSON:
+The notebook drives the teacher (the HuggingFace Inference API) across a grid of topics,
+tones, and audiences. For each generated base post it produces the three platform rewrites
+using the same prompt templates the live app uses. Each row is stored as JSON:
 
 ```json
 {"base": "...", "keywords": ["..."], "platform": "linkedin", "target": "..."}
@@ -185,20 +177,20 @@ a sentence/word boundary.
 
 `adapt_post()` tries the local model first; if no trained model is present, it is disabled
 (`USE_LOCAL_ADAPTER=0`), or loading/generation fails, the function returns `None` and the
-caller falls back to the LLM backend. The app therefore runs correctly **before** training
-(using the LLM) and **switches to the trained model automatically** once it is in place —
-controlled by `USE_LOCAL_ADAPTER` (`auto` / `1` / `0`).
+caller falls back to the HuggingFace API. The app therefore runs correctly **before**
+training (using the API) and **switches to the trained model automatically** once it is in
+place — controlled by `USE_LOCAL_ADAPTER` (`auto` / `1` / `0`).
 
 ---
 
 ## 6. How the Conversion Happens (end-to-end trace)
 
 1. User submits topic/tone/audience in the Streamlit UI.
-2. FastAPI `/generate` calls `generate_base_post()` → LLM writes the base post.
+2. FastAPI `/generate` calls `generate_base_post()` → the HF API writes the base post.
 3. `extract_keywords()` (spaCy) pulls key terms from the base post.
 4. For each of `linkedin`, `x`, `reddit`, `adapt_post()` builds the prefixed input and runs
    the fine-tuned FLAN-T5 (`try_adapt_local`), cleaning and length-bounding the output.
-5. If the local model is unavailable, that platform falls back to the LLM.
+5. If the local model is unavailable, that platform falls back to the HF API.
 6. The API returns `{base_post, keywords, adaptations[]}`; the UI shows them in tabs.
 
 ---
@@ -217,7 +209,7 @@ This project's emphasis is breadth and correctness of advanced AI methods:
 4. **Multi-task learning via task prefixes.** One model serves three platform tasks using
    the T5 text-to-text formulation, sharing parameters across tasks.
 5. **Prompt engineering.** Carefully designed per-platform teacher prompts shape the
-   distilled targets and the LLM fallback.
+   distilled targets and the API fallback.
 6. **Classical NLP.** spaCy named-entity and noun-chunk extraction feeds keyword hints.
 7. **Controlled decoding.** Beam search with `no_repeat_ngram_size` and repetition/length
    penalties mitigates the degeneration typical of small seq2seq models.
@@ -315,24 +307,24 @@ These are inherent compression trade-offs and are reported transparently.
 ## 12. Reproducibility
 
 1. Install dependencies and the spaCy model (`README.md` §2); install a CUDA PyTorch build.
-2. Open `training/train_adapter.ipynb`, choose a teacher backend (LM Studio or HF API),
-   and run all cells: it distills data, fine-tunes with bf16, evaluates, and exports
+2. Open `training/train_adapter.ipynb`, provide a HuggingFace token, and run all cells: it
+   distills data from the HF API teacher, fine-tunes with bf16, evaluates, and exports
    `adapter_model.zip`.
 3. Unzip into `backend/models/adapter/`.
-4. Configure `.env` (`GEN_BACKEND`, `USE_LOCAL_ADAPTER`) and run `./run_app.ps1`.
+4. Configure `.env` (`HUGGINGFACE_API_TOKEN`, `USE_LOCAL_ADAPTER`) and run `./run_app.ps1`.
 5. Tests: `python -m unittest discover -s tests`.
 
 ---
 
 ## 13. Conclusion
 
-The system shows how modern LLMs and a self-trained model can be combined into a practical
-content tool: an LLM provides broad generative capability for the base post, while a small,
-distilled, fine-tuned transformer handles the specialised adaptation offline. Beyond a
-working application, the project demonstrates the full applied-AI lifecycle — data creation
-by distillation, transfer learning, multi-task modelling, controlled decoding, evaluation,
-and robust deployment — together with an honest account of the trade-offs of compressing
-large-model behaviour into a small one.
+The system shows how a modern LLM and a self-trained model can be combined into a practical
+content tool: the HuggingFace API provides broad generative capability for the base post,
+while a small, distilled, fine-tuned transformer handles the specialised adaptation
+offline. Beyond a working application, the project demonstrates the full applied-AI
+lifecycle — data creation by distillation, transfer learning, multi-task modelling,
+controlled decoding, evaluation, and robust deployment — together with an honest account of
+the trade-offs of compressing large-model behaviour into a small one.
 
 ---
 
@@ -345,4 +337,4 @@ large-model behaviour into a small one.
 * Hinton et al., 2015. *Distilling the Knowledge in a Neural Network*.
 * Lin, 2004. *ROUGE: A Package for Automatic Evaluation of Summaries*.
 * Rao & Tetreault, 2018. *Dear Sir or Madam… (GYAFC formality corpus)*.
-* HuggingFace Transformers, spaCy, FastAPI, Streamlit, and LM Studio documentation.
+* HuggingFace Transformers, spaCy, FastAPI, and Streamlit documentation.

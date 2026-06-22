@@ -1,7 +1,7 @@
 """Core tests: keyword extraction and the generation / adaptation control flow.
 
 Network-free: the LLM call (generate_text) and the local adapter (try_adapt_local) are
-mocked, so these run without a HuggingFace token, LM Studio, or a trained model present.
+mocked, so these run without a HuggingFace token or a trained model present.
 """
 import unittest
 from unittest.mock import patch
