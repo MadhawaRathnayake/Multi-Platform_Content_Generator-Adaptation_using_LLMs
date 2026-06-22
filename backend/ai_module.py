@@ -5,34 +5,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# Text-generation backend selection.
-#   GEN_BACKEND=hf_api    -> HuggingFace Inference API (default; original behaviour)
-#   GEN_BACKEND=lmstudio  -> local LM Studio server (OpenAI-compatible, runs offline)
-# Switch to LM Studio when the HF API is unavailable (e.g. 402 / quota depleted) by
-# putting GEN_BACKEND=lmstudio in your .env. Load a chat model in LM Studio (e.g.
-# Gemma 4 E4B), start its local server, and base-post generation runs on your own GPU.
+# Base-post generation (and the fallback for platform adaptation) uses the
+# HuggingFace Inference API via the chat-completion task.
+# Configure with a token in .env:  HUGGINGFACE_API_TOKEN=...
+# Optionally override the model with  HF_MODEL_ID=...
 # ---------------------------------------------------------------------------
-GEN_BACKEND = os.getenv("GEN_BACKEND", "hf_api").lower()
-
-# HuggingFace Inference API
 MODEL_ID = os.getenv("HF_MODEL_ID", "Qwen/Qwen2.5-7B-Instruct")
 HF_TOKEN = os.getenv("HUGGINGFACE_API_TOKEN")
-client = InferenceClient(model=MODEL_ID, token=HF_TOKEN)  # used by the hf_api backend
-
-# LM Studio (local, OpenAI-compatible). The api_key is ignored by LM Studio but the
-# OpenAI SDK requires a non-empty string. LMSTUDIO_MODEL can be "local-model" -- LM Studio
-# serves whatever model is currently loaded.
-LMSTUDIO_BASE_URL = os.getenv("LMSTUDIO_BASE_URL", "http://localhost:1234/v1")
-LMSTUDIO_MODEL = os.getenv("LMSTUDIO_MODEL", "local-model")
-_lm_client = None
-
-
-def _get_lm_client():
-    global _lm_client
-    if _lm_client is None:
-        from openai import OpenAI
-        _lm_client = OpenAI(base_url=LMSTUDIO_BASE_URL, api_key="lm-studio")
-    return _lm_client
+client = InferenceClient(model=MODEL_ID, token=HF_TOKEN)
 
 
 PROMPT_TEMPLATES = {
@@ -73,27 +53,15 @@ Adapted Reddit Post:"""
 
 
 def generate_text(prompt: str, max_new_tokens: int = 500):
-    """
-    Generate text via the configured backend (HuggingFace API or local LM Studio).
-    Both backends return the same OpenAI-style chat-completion response shape.
-    """
+    """Generate text via the HuggingFace Inference API (chat-completion task)."""
     try:
         messages = [{"role": "user", "content": prompt}]
-        if GEN_BACKEND == "lmstudio":
-            response = _get_lm_client().chat.completions.create(
-                model=LMSTUDIO_MODEL,
-                messages=messages,
-                max_tokens=max_new_tokens,
-                temperature=0.7,
-                top_p=0.9,
-            )
-        else:
-            response = client.chat_completion(
-                messages,
-                max_tokens=max_new_tokens,
-                temperature=0.7,
-                top_p=0.9,
-            )
+        response = client.chat_completion(
+            messages,
+            max_tokens=max_new_tokens,
+            temperature=0.7,
+            top_p=0.9,
+        )
         return response.choices[0].message.content.strip()
     except Exception as e:
         return f"Error generating text: {str(e)}"
@@ -116,7 +84,7 @@ def adapt_post(platform: str, base_content: str, keywords: list):
     if local_result is not None:
         return local_result
 
-    # 2) Fallback: generate via the configured backend (HF API or LM Studio).
+    # 2) Fallback: generate the adaptation via the HuggingFace API.
     keywords_str = ", ".join(keywords)
     prompt = PROMPT_TEMPLATES[platform].format(base_content=base_content, keywords=keywords_str)
     return generate_text(prompt)

@@ -2,8 +2,9 @@
 
 Generate a social-media post from a topic/tone/audience, then automatically adapt it for
 **LinkedIn**, **X (Twitter)**, and **Reddit**. The base post is written by a large language
-model; the platform adaptation is done by a **small FLAN-T5 model we trained ourselves**
-via knowledge distillation, with an automatic fallback to the LLM.
+model via the **HuggingFace Inference API**; the platform adaptation is done by a **small
+FLAN-T5 model we trained ourselves** via knowledge distillation, with an automatic fallback
+to the HuggingFace API.
 
 > Full write-up: see **`PROJECT_REPORT.md`** (architecture, training, evaluation, and the
 > advanced-AI techniques used) and **`CONVERSION_MODEL_PLAN.md`** (design rationale).
@@ -11,13 +12,13 @@ via knowledge distillation, with an automatic fallback to the LLM.
 ## 1. Architecture at a glance
 
 ```
-User input ─▶ LLM (base post) ─▶ spaCy (keywords) ─▶ fine-tuned FLAN-T5 (LinkedIn/X/Reddit)
-              hf_api | lmstudio                        └─ falls back to the LLM if absent
+User input ─▶ HuggingFace API (base post) ─▶ spaCy (keywords) ─▶ fine-tuned FLAN-T5 (LinkedIn/X/Reddit)
+                                                                  └─ falls back to the HF API if absent
 ```
 
 * **Frontend:** Streamlit (`frontend/app.py`)
 * **Backend:** FastAPI (`backend/main.py`, endpoint `/generate`)
-* **Generation:** `backend/ai_module.py` — HuggingFace API **or** local LM Studio
+* **Generation:** `backend/ai_module.py` — HuggingFace Inference API
 * **NLP:** `backend/nlp_module.py` — spaCy keyword extraction
 * **Adaptation model:** `backend/model_adapter.py` — fine-tuned FLAN-T5 (`model.generate`)
 * **Training:** `training/train_adapter.ipynb` — distillation → fine-tune → evaluate → export
@@ -36,20 +37,16 @@ python -m spacy download en_core_web_sm
 
 ### Configuration
 
-Copy `.env.example` to `.env` and pick a generation backend:
+Copy `.env.example` to `.env` and add your HuggingFace token:
 
 ```env
-# Offline, no API credits (recommended): run a chat model in LM Studio, Start Server
-GEN_BACKEND=lmstudio
-LMSTUDIO_BASE_URL=http://localhost:1234/v1
-LMSTUDIO_MODEL=local-model
-
-# OR the HuggingFace Inference API (needs credits)
-# GEN_BACKEND=hf_api
-# HUGGINGFACE_API_TOKEN=your_token_here
-
-USE_LOCAL_ADAPTER=auto   # auto | 1 (force local) | 0 (always LLM)
+HUGGINGFACE_API_TOKEN=your_token_here
+HF_MODEL_ID=Qwen/Qwen2.5-7B-Instruct   # optional override
+USE_LOCAL_ADAPTER=auto                  # auto | 1 (force local) | 0 (always HF API)
 ```
+
+A token with Inference API access is available at
+https://huggingface.co/settings/tokens.
 
 ## 3. The adaptation model
 
@@ -61,7 +58,7 @@ The fine-tuned model lives in `backend/models/adapter/` (`config.json`,
   resulting `adapter_model.zip` into `backend/models/adapter/` (see the README there).
 
 When `backend/models/adapter/config.json` is present, the app uses your model
-automatically; otherwise it transparently falls back to the LLM.
+automatically; otherwise it transparently falls back to the HuggingFace API.
 
 ## 4. Run
 
@@ -70,8 +67,7 @@ automatically; otherwise it transparently falls back to the LLM.
 ```
 
 This activates the venv, starts the FastAPI backend on `:8000` and the Streamlit UI on
-`:8501`. Open **http://localhost:8501**. (If using `GEN_BACKEND=lmstudio`, keep LM Studio's
-server running — it produces the base post.)
+`:8501`. Open **http://localhost:8501**.
 
 Manual start (two terminals) if you prefer:
 
@@ -91,15 +87,15 @@ $env:PYTHONPATH="."
 python -m unittest discover -s tests -v
 ```
 
-The tests are network-free (the LLM and the local adapter are mocked), covering keyword
-extraction, the generation/adaptation control flow with LLM fallback, and the adapter's
+The tests are network-free (the HF API and the local adapter are mocked), covering keyword
+extraction, the generation/adaptation control flow with API fallback, and the adapter's
 input format and safety guards.
 
 ## 6. Project structure
 
 ```
 backend/
-  ai_module.py       # base-post generation (HF API / LM Studio) + adaptation routing
+  ai_module.py       # base-post generation (HuggingFace API) + adaptation routing
   nlp_module.py      # spaCy keyword extraction
   model_adapter.py   # fine-tuned FLAN-T5 loader + generation + output cleanup
   main.py            # FastAPI app (/generate)

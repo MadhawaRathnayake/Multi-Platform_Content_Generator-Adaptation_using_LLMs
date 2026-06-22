@@ -6,11 +6,9 @@ streamlit
 python-dotenv
 pydantic
 requests
-openai
 
 # --- Local adaptation model (inference) ---
 # Needed so the app can run your fine-tuned FLAN-T5 model for platform adaptation.
-# If you only ever use the HuggingFace API (USE_LOCAL_ADAPTER=0), these are optional.
 torch
 transformers
 sentencepiece
